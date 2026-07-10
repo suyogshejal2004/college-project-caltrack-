@@ -83,3 +83,4 @@ android/app/android-release-key.keystore
 key.properties
 .env
 .env.*
+!.env.example

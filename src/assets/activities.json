@@ -1,0 +1,120 @@
+{
+  "activities": [
+    {
+      "serial": 1,
+      "id": "walking_slow",
+      "name": "Walking (Slow)",
+      "emoji": "🚶",
+      "met": 2.5,
+      "category": "cardio",
+      "pace": "3 km/h",
+      "searchTerms": ["walking", "slow walk", "casual walk"],
+      "tags": ["cardio", "fat_loss", "beginner", "outdoor"],
+      "is_verified": true
+    },
+    {
+      "serial": 2,
+      "id": "walking_normal",
+      "name": "Walking (Normal)",
+      "emoji": "🚶",
+      "met": 3.5,
+      "category": "cardio",
+      "pace": "5 km/h",
+      "searchTerms": ["walking", "normal walk", "walk"],
+      "tags": ["cardio", "fat_loss", "outdoor"],
+      "is_verified": true
+    },
+    {
+      "serial": 3,
+      "id": "walking_fast",
+      "name": "Walking (Fast)",
+      "emoji": "🚶‍♂️",
+      "met": 4.5,
+      "category": "cardio",
+      "pace": "6.5 km/h",
+      "searchTerms": ["fast walk", "brisk walking", "power walk"],
+      "tags": ["cardio", "fat_loss", "outdoor"],
+      "is_verified": true
+    },
+    {
+      "serial": 4,
+      "id": "running_light",
+      "name": "Running (Light)",
+      "emoji": "🏃",
+      "met": 6,
+      "category": "cardio",
+      "pace": "8 km/h",
+      "searchTerms": ["light run", "jogging", "slow run"],
+      "tags": ["cardio", "fat_loss", "outdoor"],
+      "is_verified": true
+    },
+    {
+      "serial": 5,
+      "id": "running",
+      "name": "Running",
+      "emoji": "🏃‍♂️",
+      "met": 8,
+      "category": "cardio",
+      "pace": "10 km/h",
+      "searchTerms": ["running", "run", "jogging"],
+      "tags": ["cardio", "endurance", "fat_loss"],
+      "is_verified": true
+    },
+    {
+      "serial": 6,
+      "id": "running_fast",
+      "name": "Running (Fast)",
+      "emoji": "🏃‍♂️💨",
+      "met": 10,
+      "category": "cardio",
+      "pace": "14 km/h",
+      "searchTerms": ["fast run", "sprinting", "sprint"],
+      "tags": ["cardio", "athlete", "intense"],
+      "is_verified": true
+    },
+    {
+      "serial": 7,
+      "id": "cycling",
+      "name": "Cycling",
+      "emoji": "🚴‍♂️",
+      "met": 6,
+      "category": "cardio",
+      "searchTerms": ["cycling", "bike ride", "biking"],
+      "tags": ["cardio", "outdoor", "endurance"],
+      "is_verified": true
+    },
+    {
+      "serial": 8,
+      "id": "cycling_fast",
+      "name": "Cycling (Fast)",
+      "emoji": "🚴‍♂️💨",
+      "met": 8,
+      "category": "cardio",
+      "searchTerms": ["fast cycling", "speed cycling", "racing bike"],
+      "tags": ["cardio", "athlete", "intense"],
+      "is_verified": true
+    },
+    {
+      "serial": 9,
+      "id": "skipping",
+      "name": "Skipping Rope",
+      "emoji": "🤸",
+      "met": 10,
+      "category": "cardio",
+      "searchTerms": ["skipping", "jump rope", "rope jumping"],
+      "tags": ["cardio", "hiit", "fat_loss"],
+      "is_verified": true
+    },
+    {
+      "serial": 10,
+      "id": "swimming",
+      "name": "Swimming",
+      "emoji": "🏊‍♂️",
+      "met": 8,
+      "category": "cardio",
+      "searchTerms": ["swimming", "swim", "pool"],
+      "tags": ["cardio", "full_body", "endurance"],
+      "is_verified": true
+    }
+  ]
+}

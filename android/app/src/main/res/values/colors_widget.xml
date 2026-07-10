@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light Theme Colors -->
+    <color name="widget_background">#FFFFFF</color>
+    <color name="widget_text_primary">#000000</color>
+    <color name="widget_text_secondary">#8E8E93</color>
+    <color name="widget_text_success">#34C759</color>
+    <color name="widget_ring_track">#F2F2F7</color>
+</resources>

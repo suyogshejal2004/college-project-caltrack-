@@ -1,0 +1,239 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+} from 'react-native';
+import { widthPercentageToDP as wp, heightPercentageToDP as hp } from 'react-native-responsive-screen';
+import { X, Check } from 'lucide-react-native';
+import { useAppTheme } from '../theme/ThemeContext';
+import { ScannedIngredient } from '../services/AiScannerService';
+
+interface Props {
+  visible: boolean;
+  ingredient: ScannedIngredient | null;
+  onClose: () => void;
+  onSave: (updatedIngredient: ScannedIngredient) => void;
+}
+
+export const EditIngredientModal: React.FC<Props> = ({ visible, ingredient, onClose, onSave }) => {
+  const { theme } = useAppTheme();
+  const [name, setName] = useState('');
+  const [grams, setGrams] = useState('0');
+  const [calories, setCalories] = useState('0');
+  const [protein, setProtein] = useState('0');
+  const [carbs, setCarbs] = useState('0');
+  const [fat, setFat] = useState('0');
+  
+  // Track original values for scaling
+  const [origGrams, setOrigGrams] = useState(1);
+  const [origCals, setOrigCals] = useState(0);
+  const [origPro, setOrigPro] = useState(0);
+  const [origCarbs, setOrigCarbs] = useState(0);
+  const [origFat, setOrigFat] = useState(0);
+
+  useEffect(() => {
+    if (ingredient) {
+      setName(ingredient.name);
+      setGrams(ingredient.grams.toString());
+      setCalories(ingredient.calories.toString());
+      setProtein(ingredient.protein.toString());
+      setCarbs(ingredient.carbs.toString());
+      setFat(ingredient.fat.toString());
+      
+      setOrigGrams(ingredient.grams > 0 ? ingredient.grams : 1);
+      setOrigCals(ingredient.calories);
+      setOrigPro(ingredient.protein);
+      setOrigCarbs(ingredient.carbs);
+      setOrigFat(ingredient.fat);
+    }
+  }, [ingredient]);
+
+  const handleGramsChange = (val: string) => {
+    setGrams(val);
+    const newGrams = parseFloat(val);
+    
+    // Auto-scale macros if valid
+    if (!isNaN(newGrams) && newGrams > 0) {
+      const ratio = newGrams / origGrams;
+      setCalories(Math.round(origCals * ratio).toString());
+      setProtein(Math.round(origPro * ratio).toString());
+      setCarbs(Math.round(origCarbs * ratio).toString());
+      setFat(Math.round(origFat * ratio).toString());
+    }
+  };
+
+  const handleSave = () => {
+    if (!ingredient) return;
+    
+    const updated: ScannedIngredient = {
+      ...ingredient,
+      name: name || ingredient.name,
+      grams: parseFloat(grams) || 0,
+      quantity: `${parseFloat(grams) || 0}g`, // Override string quantity since we edited grams
+      calories: parseFloat(calories) || 0,
+      protein: parseFloat(protein) || 0,
+      carbs: parseFloat(carbs) || 0,
+      fat: parseFloat(fat) || 0,
+    };
+    
+    onSave(updated);
+  };
+
+  if (!ingredient) return null;
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBg}>
+        <View style={[styles.modalContainer, { backgroundColor: theme.colors.background }]}>
+          {/* Header */}
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: theme.colors.text, fontFamily: theme.fonts?.bold }]}>
+              Edit Ingredient
+            </Text>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+              <X color={theme.colors.subText} size={wp('6%')} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView style={styles.form} keyboardShouldPersistTaps="handled">
+            <View style={styles.inputGroup}>
+              <Text style={[styles.label, { color: theme.colors.subText }]}>Name</Text>
+              <TextInput
+                style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                value={name}
+                onChangeText={setName}
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={[styles.label, { color: theme.colors.primary, fontFamily: theme.fonts?.bold }]}>Grams (Auto-scales macros)</Text>
+              <TextInput
+                style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.primary, backgroundColor: theme.colors.card }]}
+                value={grams}
+                onChangeText={handleGramsChange}
+                keyboardType="numeric"
+              />
+            </View>
+
+            <View style={styles.macroRow}>
+              <View style={styles.macroCol}>
+                <Text style={[styles.label, { color: theme.colors.subText }]}>Calories</Text>
+                <TextInput
+                  style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                  value={calories}
+                  onChangeText={setCalories}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.macroCol}>
+                <Text style={[styles.label, { color: theme.colors.subText }]}>Protein (g)</Text>
+                <TextInput
+                  style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                  value={protein}
+                  onChangeText={setProtein}
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.macroRow}>
+              <View style={styles.macroCol}>
+                <Text style={[styles.label, { color: theme.colors.subText }]}>Carbs (g)</Text>
+                <TextInput
+                  style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                  value={carbs}
+                  onChangeText={setCarbs}
+                  keyboardType="numeric"
+                />
+              </View>
+              <View style={styles.macroCol}>
+                <Text style={[styles.label, { color: theme.colors.subText }]}>Fat (g)</Text>
+                <TextInput
+                  style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}
+                  value={fat}
+                  onChangeText={setFat}
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+            
+            <View style={{ height: hp('5%') }} />
+          </ScrollView>
+
+          {/* Footer */}
+          <View style={[styles.footer, { borderTopColor: theme.colors.border }]}>
+            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: theme.colors.primary }]} onPress={handleSave}>
+              <Check color="#FFF" size={wp('5%')} />
+              <Text style={styles.saveBtnText}>Save Changes</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  modalBg: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContainer: {
+    height: hp('65%'),
+    borderTopLeftRadius: wp('6%'),
+    borderTopRightRadius: wp('6%'),
+    paddingTop: hp('2%'),
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 20,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: wp('5%'),
+    paddingBottom: hp('2%'),
+  },
+  title: { fontSize: wp('5%') },
+  closeBtn: { padding: wp('2%') },
+  form: { paddingHorizontal: wp('5%') },
+  inputGroup: { marginBottom: hp('2%') },
+  label: { fontSize: wp('3.5%'), marginBottom: hp('0.8%') },
+  input: {
+    borderWidth: 1,
+    borderRadius: wp('3%'),
+    paddingHorizontal: wp('4%'),
+    paddingVertical: hp('1.5%'),
+    fontSize: wp('4.2%'),
+  },
+  macroRow: {
+    flexDirection: 'row',
+    gap: wp('3%'),
+    marginBottom: hp('2%'),
+  },
+  macroCol: { flex: 1 },
+  footer: {
+    paddingHorizontal: wp('5%'),
+    paddingVertical: hp('2%'),
+    borderTopWidth: 1,
+  },
+  saveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: wp('2%'),
+    paddingVertical: hp('2%'),
+    borderRadius: wp('4%'),
+  },
+  saveBtnText: { color: '#FFF', fontSize: wp('4.2%'), fontWeight: 'bold' },
+});

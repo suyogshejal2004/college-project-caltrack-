@@ -1,0 +1,698 @@
+import React, { useEffect, useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Image,
+  ActivityIndicator,
+  TouchableOpacity,
+  ScrollView,
+  Animated,
+  Modal,
+} from 'react-native';
+import { useRoute, useNavigation } from '@react-navigation/native';
+import {
+  widthPercentageToDP as wp,
+  heightPercentageToDP as hp,
+} from 'react-native-responsive-screen';
+import { ChevronLeft, Plus, Flame, Dumbbell, Wheat, Pencil, Trash2 } from 'lucide-react-native';
+import Toast from 'react-native-toast-message';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AppAlert from '../../../../components/AppAlert';
+import { EditIngredientModal } from '../../../../components/EditIngredientModal';
+
+import { useAppTheme } from '../../../../theme/ThemeContext';
+import { analyzeFoodImage, ScanResult, ScannedIngredient } from '../../../../services/AiScannerService';
+import { useFoodStore, FoodItem } from '../../store/foodStore';
+import { foodLocalService } from '../../services/foodLocalService';
+import { Logger } from '../../../../utils/logger';
+
+// ─── Loading Animation ────────────────────────────────────────────────────────
+
+const LOADING_MESSAGES = [
+  'Digesting food information...',
+  'Identifying ingredients...',
+  'Calculating calories...',
+  'Almost there...',
+];
+
+const LoadingView = ({ imageUri }: { imageUri?: string }) => {
+  const [msgIndex, setMsgIndex] = useState(0);
+  const pulseAnim = useRef(new Animated.Value(0.7)).current;
+
+  useEffect(() => {
+    // Pulse animation
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 0.7, duration: 900, useNativeDriver: true }),
+      ]),
+    ).start();
+
+    // Rotate messages
+    const interval = setInterval(() => {
+      setMsgIndex(i => (i + 1) % LOADING_MESSAGES.length);
+    }, 2200);
+    return () => clearInterval(interval);
+  }, [pulseAnim]);
+
+  return (
+    <View style={loadStyles.container}>
+      <View style={loadStyles.imageWrapper}>
+        {imageUri ? (
+          <Image
+            source={{ uri: imageUri }}
+            style={loadStyles.image}
+            resizeMode="cover"
+            blurRadius={3}
+          />
+        ) : (
+          <View style={[loadStyles.image, { backgroundColor: '#1a1a2e' }]} />
+        )}
+        <View style={loadStyles.imageOverlay} />
+        <Animated.View style={[loadStyles.spinner, { opacity: pulseAnim }]}>
+          <ActivityIndicator size="large" color="#FFF" />
+        </Animated.View>
+        <Text style={loadStyles.loadingMsg}>{LOADING_MESSAGES[msgIndex]}</Text>
+      </View>
+    </View>
+  );
+};
+
+const loadStyles = StyleSheet.create({
+  container: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: wp('8%') },
+  imageWrapper: {
+    width: wp('84%'),
+    height: wp('84%'),
+    borderRadius: wp('6%'),
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingBottom: hp('4%'),
+  },
+  image: { ...StyleSheet.absoluteFill },
+  imageOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
+  spinner: { marginBottom: hp('1.5%') },
+  loadingMsg: { color: '#FFF', fontSize: wp('4.5%'), fontWeight: '600', textAlign: 'center' },
+});
+
+// ─── Macro Chip ───────────────────────────────────────────────────────────────
+
+interface MacroChipProps {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  color: string;
+}
+
+const MacroChip = ({ icon, label, value, color }: MacroChipProps) => (
+  <View style={[chipStyles.chip, { borderColor: color + '33', backgroundColor: color + '12' }]}>
+    {icon}
+    <Text style={[chipStyles.label, { color: color + 'cc' }]}>{label}</Text>
+    <Text style={[chipStyles.value, { color }]}>{value}</Text>
+  </View>
+);
+
+const chipStyles = StyleSheet.create({
+  chip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: hp('1%'),
+    borderRadius: wp('3%'),
+    borderWidth: 1,
+    gap: 2,
+  },
+  label: { fontSize: wp('2.8%'), fontWeight: '500' },
+  value: { fontSize: wp('4%'), fontWeight: '800' },
+});
+
+// ─── Main Screen ──────────────────────────────────────────────────────────────
+
+const AiScannerScreen = () => {
+  const { theme, activeThemeName } = useAppTheme();
+  const route = useRoute<any>();
+  const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
+
+  const { imageUri, imageBase64, mealName, selectedDateStr } = route.params || {};
+
+  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<ScanResult | null>(null);
+  const [saving, setSaving] = useState(false);
+  // Error & Success alert states
+  const [errorAlert, setErrorAlert] = useState<{ title: string; message: string } | null>(null);
+  const [successAlert, setSuccessAlert] = useState(false);
+  const [isImageViewVisible, setImageViewVisible] = useState(false);
+  
+  // Ingredient Editing State
+  const [editingIngredient, setEditingIngredient] = useState<ScannedIngredient | null>(null);
+  const [editingIndex, setEditingIndex] = useState<number>(-1);
+
+  const { addToBasket } = useFoodStore();
+
+  // Keep a ref to the base64 so we can retry without re-scanning
+  const cachedBase64Ref = useRef<string | null>(null);
+
+  const slideAnim = useRef(new Animated.Value(80)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (imageBase64) {
+      cachedBase64Ref.current = imageBase64;
+      runScan(imageBase64);
+    } else {
+      setErrorAlert({ title: 'No Image', message: 'No image data was provided. Please try scanning again.' });
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const runScan = async (base64: string) => {
+    setLoading(true);
+    setResult(null);
+    // Reset animations
+    slideAnim.setValue(80);
+    fadeAnim.setValue(0);
+    try {
+      const scanResult = await analyzeFoodImage(base64);
+      setResult(scanResult);
+      Animated.parallel([
+        Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 60, friction: 9 }),
+        Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }),
+      ]).start();
+    } catch (error: any) {
+      Logger.error('[AiScannerScreen] Scan failed:', error);
+
+      // Parse friendly message from the error
+      const msg: string = error?.message || '';
+      let title = 'Scan Failed';
+      let message = 'Could not analyze the image. Please try again.';
+
+      if (msg.startsWith('NOT_FOOD:')) {
+        title = '🚫 Not Food';
+        message = msg.replace('NOT_FOOD:', '').trim() || 'Please scan an actual food or meal photo.';
+      } else if (msg.includes('503') || msg.toLowerCase().includes('unavailable') || msg.toLowerCase().includes('high demand')) {
+        title = 'AI is Busy 🔄';
+        message = 'Gemini AI is experiencing high demand right now. Wait a few seconds and tap Retry.';
+      } else if (msg.includes('429') || msg.toLowerCase().includes('quota')) {
+        title = 'Quota Reached';
+        message = 'You have reached the API rate limit. Please wait a minute and try again.';
+      } else if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('internet')) {
+        title = 'No Internet';
+        message = 'Check your internet connection and try again.';
+      } else if (msg.toLowerCase().includes('json') || msg.toLowerCase().includes('parse')) {
+        title = 'Unexpected Response';
+        message = 'The AI returned an unexpected response. Try a clearer photo.';
+      } else if (msg.toLowerCase().includes('empty')) {
+        title = 'No Food Detected';
+        message = 'Could not detect any food in the image. Try a different angle or better lighting.';
+      }
+
+      setErrorAlert({ title, message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRetry = () => {
+    setErrorAlert(null);
+    if (cachedBase64Ref.current) {
+      runScan(cachedBase64Ref.current);
+    } else {
+      navigation.goBack();
+    }
+  };
+
+  // Build ONE combined FoodItem for the whole dish
+  const buildDishFoodItem = (scan: ScanResult): FoodItem => {
+    const id = `ai_dish_${Date.now()}`;
+    const totalGrams = scan.ingredients.reduce((sum, ing) => sum + (ing.grams || 0), 0) || 300;
+    const ingredientsMeta = JSON.stringify(scan.ingredients);
+
+    return {
+      id,
+      name: scan.dishName,
+      category: 'AI Scanned',
+      emoji: scan.dishEmoji || '🍽️',
+      base: { unit: 'g', qty: totalGrams },
+      nutrition: {
+        calories: scan.totalCalories,
+        protein: scan.totalProtein,
+        carbs: scan.totalCarbs,
+        fat: scan.totalFat,
+      },
+      default_serving: { name: '1 serving', grams: totalGrams },
+      is_verified: false,
+      tags: ['ai_scanned'],
+      searchTerms: [ingredientsMeta, imageUri || ''],
+      regions: [],
+    };
+  };
+
+  const handleDeleteIngredient = (index: number) => {
+    if (!result) return;
+    const newIngredients = [...result.ingredients];
+    const removed = newIngredients.splice(index, 1)[0];
+    setResult({
+      ...result,
+      ingredients: newIngredients,
+      totalCalories: Math.max(0, result.totalCalories - removed.calories),
+      totalProtein: Math.max(0, result.totalProtein - removed.protein),
+      totalCarbs: Math.max(0, result.totalCarbs - removed.carbs),
+      totalFat: Math.max(0, result.totalFat - removed.fat),
+    });
+  };
+
+  const handleSaveIngredient = (updatedIngredient: ScannedIngredient) => {
+    if (!result || editingIndex === -1) return;
+    const newIngredients = [...result.ingredients];
+    const oldIngredient = newIngredients[editingIndex];
+    newIngredients[editingIndex] = updatedIngredient;
+
+    setResult({
+      ...result,
+      ingredients: newIngredients,
+      totalCalories: Math.max(0, result.totalCalories - oldIngredient.calories + updatedIngredient.calories),
+      totalProtein: Math.max(0, result.totalProtein - oldIngredient.protein + updatedIngredient.protein),
+      totalCarbs: Math.max(0, result.totalCarbs - oldIngredient.carbs + updatedIngredient.carbs),
+      totalFat: Math.max(0, result.totalFat - oldIngredient.fat + updatedIngredient.fat),
+    });
+    setEditingIngredient(null);
+    setEditingIndex(-1);
+  };
+
+  const handleAddToLog = async () => {
+    if (!result) return;
+    setSaving(true);
+
+    try {
+      Logger.info('[AiScannerScreen] Building dish food item...');
+      const dishFoodItem = buildDishFoodItem(result);
+      Logger.info(`[AiScannerScreen] Saving dish: "${dishFoodItem.name}" | ${dishFoodItem.nutrition.calories} kcal`);
+
+      
+      await foodLocalService.saveFoodToLocalDB(dishFoodItem);
+      await foodLocalService.logSingleFoodToDailyLog(dishFoodItem, mealName || 'Snacks', selectedDateStr);
+
+      setSuccessAlert(true);
+    } catch (err) {
+      Logger.error('[AiScannerScreen] Failed to log dish:', err);
+      setErrorAlert({ title: 'Save Failed', message: 'Could not log meal. Try again.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isDark = activeThemeName === 'dark';
+  const cardBg = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.04)';
+  const cardBorder = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)';
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      {/* ── Subtle Background Image Tint ── */}
+      {imageUri ? (
+        <Image
+          source={{ uri: imageUri }}
+          style={[StyleSheet.absoluteFill, { opacity: 0.06 }]}
+          resizeMode="cover"
+          blurRadius={20}
+        />
+      ) : (
+        <View style={StyleSheet.absoluteFill}>
+          <LinearGradient
+            colors={[theme.colors.background, theme.colors.card]}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.gridOverlay}>
+            {/* simple grid lines */}
+            {[...Array(6)].map((_, i) => (
+              <View key={`h-${i}`} style={[styles.gridLine, { top: `${(i + 1) * 16.6}%`, width: '100%', height: 1 }]} />
+            ))}
+            {[...Array(4)].map((_, i) => (
+              <View key={`v-${i}`} style={[styles.gridLine, { left: `${(i + 1) * 25}%`, height: '100%', width: 1 }]} />
+            ))}
+          </View>
+        </View>
+      )}
+
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, hp('4%')) }]}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+          <ChevronLeft color={theme.colors.text} size={wp('7%')} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: theme.colors.text, fontFamily: theme.fonts?.black }]}>
+          AI Scan
+        </Text>
+        <View style={{ width: wp('10%') }} />
+      </View>
+
+      {/* Content */}
+      {loading ? (
+        <View style={styles.loadingOverlay}>
+          <LoadingView imageUri={imageUri} hideImage={true} />
+        </View>
+      ) : result ? (
+        <Animated.View
+          style={[
+            styles.resultsWrapper,
+            { opacity: fadeAnim, transform: [{ translateY: slideAnim }] },
+          ]}
+        >
+          <ScrollView
+            contentContainerStyle={[styles.scrollContent, { paddingBottom: hp('14%') }]}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Dish Hero Card */}
+            <View style={[styles.dishCard, { backgroundColor: theme.colors.card, borderColor: cardBorder, borderWidth: 1 }]}>
+              <View style={styles.dishTop}>
+                <View style={styles.dishLeft}>
+                  <Text style={styles.dishEmoji}>{result.dishEmoji || '🍽️'}</Text>
+                  <View>
+                    <Text style={[styles.dishName, { color: theme.colors.text, fontFamily: theme.fonts?.black }]}>
+                      {result.dishName}
+                    </Text>
+                    <Text style={[styles.dishSub, { color: theme.colors.subText, fontFamily: theme.fonts?.medium }]}>
+                      {result.ingredients.length} ingredients  ·  1 serving
+                    </Text>
+                  </View>
+                </View>
+                {imageUri && (
+                  <TouchableOpacity onPress={() => setImageViewVisible(true)} activeOpacity={0.8}>
+                    <Image source={{ uri: imageUri }} style={styles.dishThumb} resizeMode="cover" />
+                    <View style={styles.zoomIconWrapper}>
+                      <Text style={{ fontSize: wp('3%') }}>🔍</Text>
+                    </View>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {/* Total calories */}
+              <View style={[styles.calRow, { borderTopColor: cardBorder, borderTopWidth: 1 }]}>
+                <Flame color="#f97316" size={wp('5.5%')} />
+                <Text style={[styles.calValue, { color: theme.colors.text, fontFamily: theme.fonts?.black }]}>
+                  {result.totalCalories}
+                </Text>
+                <Text style={[styles.calUnit, { color: theme.colors.subText, fontFamily: theme.fonts?.medium }]}>
+                  kcal
+                </Text>
+              </View>
+
+              {/* Macros row */}
+              <View style={styles.macrosRow}>
+                <MacroChip
+                  icon={<Dumbbell color="#6366f1" size={wp('4%')} />}
+                  label="Protein"
+                  value={`${result.totalProtein}g`}
+                  color="#6366f1"
+                />
+                <MacroChip
+                  icon={<Wheat color="#f59e0b" size={wp('4%')} />}
+                  label="Carbs"
+                  value={`${result.totalCarbs}g`}
+                  color="#f59e0b"
+                />
+                <MacroChip
+                  icon={<Text style={{ fontSize: wp('4%') }}>🥑</Text>}
+                  label="Fat"
+                  value={`${result.totalFat}g`}
+                  color="#ec4899"
+                />
+              </View>
+            </View>
+
+            {/* Ingredients Section */}
+            <Text style={[styles.sectionLabel, { color: theme.colors.subText, fontFamily: theme.fonts?.bold }]}>
+              INGREDIENTS
+            </Text>
+
+            {result.ingredients.map((ing: ScannedIngredient, i: number) => (
+              <View
+                key={i}
+                style={[
+                  styles.ingCard,
+                  { backgroundColor: cardBg, borderColor: cardBorder, borderWidth: 1 },
+                ]}
+              >
+                <View style={[styles.ingEmoji, { backgroundColor: theme.colors.card }]}>
+                  <Text style={{ fontSize: wp('6%') }}>{ing.emoji || '🥗'}</Text>
+                </View>
+
+                <View style={styles.ingInfo}>
+                  <Text style={[styles.ingName, { color: theme.colors.text, fontFamily: theme.fonts?.bold }]}>
+                    {ing.name}
+                  </Text>
+                  <Text style={[styles.ingMeta, { color: theme.colors.subText, fontFamily: theme.fonts?.medium }]}>
+                    {ing.quantity}  ·  {ing.calories} kcal  ·  P:{ing.protein}g  C:{ing.carbs}g  F:{ing.fat}g
+                  </Text>
+                </View>
+
+                <View style={styles.ingActions}>
+                  <TouchableOpacity onPress={() => { setEditingIndex(i); setEditingIngredient(ing); }} style={styles.ingActionBtn}>
+                    <Pencil color={theme.colors.subText} size={wp('4.5%')} />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => handleDeleteIngredient(i)} style={styles.ingActionBtn}>
+                    <Trash2 color="#ef4444" size={wp('4.5%')} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+
+          {/* Add Button */}
+          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, hp('2%')) }]}>
+            <TouchableOpacity
+              style={[styles.addBtn, { backgroundColor: theme.colors.primary, opacity: saving ? 0.7 : 1 }]}
+              onPress={handleAddToLog}
+              disabled={saving}
+              activeOpacity={0.86}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFF" size="small" />
+              ) : (
+                <>
+                  <Plus color="#FFF" size={wp('5%')} />
+                  <Text style={[styles.addBtnText, { fontFamily: theme.fonts?.bold }]}>
+                    Add {result.dishName} to {mealName || 'Meal'}
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        </Animated.View>
+      ) : null}
+
+      <AppAlert
+        visible={!!errorAlert}
+        title={errorAlert?.title || 'Error'}
+        message={errorAlert?.message || ''}
+        icon="error"
+        variant="error"
+        onClose={() => setErrorAlert(null)}
+        actionLayout="horizontal"
+        actions={[
+          {
+            label: 'Cancel',
+            type: 'secondary',
+            onPress: () => { setErrorAlert(null); navigation.goBack(); },
+          },
+          {
+            label: 'Retry',
+            type: 'primary',
+            onPress: handleRetry,
+          },
+        ]}
+      />
+
+      <AppAlert
+        visible={successAlert}
+        title="Food Added!"
+        message={`${result?.totalCalories || 0} kcal added to ${mealName || 'Meal'}.`}
+        icon="success"
+        variant="success"
+        onClose={() => {
+          setSuccessAlert(false);
+          navigation.replace('MainTabNavigator', { screen: 'Home' });
+        }}
+        actions={[
+          {
+            label: 'Done',
+            onPress: () => {
+              setSuccessAlert(false);
+              navigation.replace('MainTabNavigator', { screen: 'Home' });
+            },
+          },
+        ]}
+      />
+
+      {/* Edit Ingredient Modal */}
+      <EditIngredientModal
+        visible={!!editingIngredient}
+        ingredient={editingIngredient}
+        onClose={() => { setEditingIngredient(null); setEditingIndex(-1); }}
+        onSave={handleSaveIngredient}
+      />
+
+      {/* Full Screen Image Viewer Modal */}
+      {imageUri && (
+        <Modal visible={isImageViewVisible} transparent={true} animationType="fade">
+          <View style={styles.imageViewerContainer}>
+            <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+            <TouchableOpacity 
+              style={[styles.imageViewerCloseBtn, { top: Math.max(insets.top, hp('4%')) }]} 
+              onPress={() => setImageViewVisible(false)}
+            >
+              <Text style={{ color: '#FFF', fontSize: wp('4.5%'), fontWeight: 'bold' }}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </Modal>
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: wp('4%'),
+    paddingBottom: hp('1%'),
+  },
+  backBtn: { width: wp('10%'), height: wp('10%'), justifyContent: 'center' },
+  headerTitle: { fontSize: wp('5%') },
+
+  loadingOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+
+  resultsWrapper: { flex: 1 },
+  scrollContent: {
+    paddingHorizontal: wp('5%'),
+    paddingTop: hp('0.5%'),
+    gap: hp('1.2%'),
+  },
+
+  // Dish card
+  dishCard: {
+    borderRadius: wp('5%'),
+    overflow: 'hidden',
+    marginBottom: hp('0.5%'),
+  },
+  dishTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: wp('4%'),
+  },
+  dishLeft: { flexDirection: 'row', alignItems: 'center', gap: wp('3%'), flex: 1 },
+  dishEmoji: { fontSize: wp('9%') },
+  dishName: { fontSize: wp('5%'), letterSpacing: -0.3 },
+  dishSub: { fontSize: wp('3.2%'), marginTop: 2 },
+  dishThumb: {
+    width: wp('16%'),
+    height: wp('16%'),
+    borderRadius: wp('3%'),
+  },
+  zoomIconWrapper: {
+    position: 'absolute',
+    bottom: -4,
+    right: -4,
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    padding: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  calRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: wp('2%'),
+    paddingHorizontal: wp('4%'),
+    paddingVertical: hp('1.2%'),
+  },
+  calValue: { fontSize: wp('9%'), letterSpacing: -1 },
+  calUnit: { fontSize: wp('4%') },
+  macrosRow: {
+    flexDirection: 'row',
+    gap: wp('2%'),
+    paddingHorizontal: wp('4%'),
+    paddingBottom: wp('4%'),
+  },
+
+  // Section label
+  sectionLabel: {
+    fontSize: wp('3.2%'),
+    letterSpacing: 0.8,
+    marginTop: hp('0.5%'),
+    marginLeft: wp('1%'),
+  },
+
+  // Ingredient card
+  ingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: wp('3.5%'),
+    borderRadius: wp('4%'),
+    gap: wp('3%'),
+  },
+  ingEmoji: {
+    width: wp('11%'),
+    height: wp('11%'),
+    borderRadius: wp('5.5%'),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ingInfo: { flex: 1 },
+  ingName: { fontSize: wp('4%'), marginBottom: 2 },
+  ingMeta: { fontSize: wp('3.2%') },
+  ingActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: wp('2%'),
+  },
+  ingActionBtn: {
+    padding: wp('2%'),
+  },
+
+  // Footer
+  footer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: wp('5%'),
+    paddingTop: hp('1.5%'),
+  },
+  addBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: wp('2%'),
+    paddingVertical: hp('2%'),
+    borderRadius: wp('4%'),
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  addBtnText: { color: '#FFF', fontSize: wp('4.3%') },
+  
+  // Image Viewer
+  imageViewerContainer: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.95)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  imageViewerCloseBtn: {
+    position: 'absolute',
+    right: wp('5%'),
+    padding: wp('3%'),
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: wp('4%'),
+  },
+});
+
+export default AiScannerScreen;
